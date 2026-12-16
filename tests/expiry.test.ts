@@ -4,7 +4,7 @@ import { expiry, InvalidData } from "../src/expiry";
 const now = 1767225600; // 2026-01-01T00:00:00Z
 const page = new URL("https://example.com/doc");
 const signed = (params: string) =>
-  new URL("https://storage.example.com/doc?x-goog-signature=placeholder&" + params);
+  new URL("https://storage.example.com/doc?x-goog-signature=" + "a1".repeat(256) + "&" + params);
 
 describe("expiry in UTC seconds", () => {
   test("ordinary targets default to 30 days", () => {
@@ -38,6 +38,13 @@ describe("expiry in UTC seconds", () => {
 });
 
 describe("GCS V4 date and validity", () => {
+  test.each(["", "&X-Goog-Signature=", "&X-Goog-Signature=not-a-signature"])(
+    "does not accept an ambiguous Google signing window without a signature marker: %s", suffix => {
+      const url = new URL("https://storage.example.com/doc?x-goog-date=20260101T000000Z&x-goog-expires=60" + suffix);
+      expect(() => expiry(url, {}, now)).toThrow(InvalidData);
+    },
+  );
+
   test.each([
     "X-Goog-Date=20260101T000000Z&X-Goog-Expires=120",
     "x-goog-date=20260101T000000Z&x-goog-expires=120",

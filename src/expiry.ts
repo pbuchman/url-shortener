@@ -27,6 +27,10 @@ function sourceDeadline(url: URL, now: number): number | null {
     params.set(key, value);
   }
   if (params.size === 0) return null;
+  // A date/expires pair alone is not a signature. Reject partial signing
+  // metadata instead of guessing its lifetime or treating it as permanent.
+  const signature = params.get("x-goog-signature") ?? "";
+  if (!/^(?:[a-f0-9]{2})+$/i.test(signature)) throw new InvalidData();
   const date = params.get("x-goog-date") ?? "";
   const lifetime = params.get("x-goog-expires") ?? "";
   const basic = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;

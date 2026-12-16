@@ -135,8 +135,10 @@ A successful creation returns 201. Example:
 - For [Google Cloud Storage V4 signed URLs](https://docs.cloud.google.com/storage/docs/access-control/signed-urls),
   the default and maximum deadline is `X-Goog-Date + X-Goog-Expires`,
   including for permanent requests. Parameter names are case-insensitive.
-  Ambiguous, expired and invalid dates are rejected. Only the validity
-  window is assessed, not the signature or the reachability of the object.
+  Google V4 signing fields require a nonempty hex-encoded signature marker
+  and an unambiguous date and lifetime. Partial signing metadata, expired
+  windows and invalid dates are rejected. Only the validity window is
+  assessed: the signature is not verified and the object is never fetched.
   The original serialized URL is not reconstructed.
 - `GET /api/links/{alias}` returns the metadata above. `DELETE` on the same
   path revokes idempotently and returns metadata with the original

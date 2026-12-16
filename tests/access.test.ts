@@ -114,8 +114,10 @@ test("A07 can revoke twice, never change the target, and cannot list links", asy
 test("A09 preserves a signed URL byte for byte and derives its lowercase expiry", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(now));
-  const signed = "https://storage.example.com/a%2Fb?z=%2f%20%2B&x-goog-date=20260101T000000Z" +
-    "&x-goog-expires=45&x-goog-signature=placeholder&part=a+b&part=c";
+  const signed = "https://storage.example.com/bucket/a%2Fb?z=%2f%20%2B&x-goog-algorithm=GOOG4-RSA-SHA256" +
+    "&x-goog-credential=signer%40example.com%2F20260101%2Fauto%2Fstorage%2Fgoog4_request" +
+    "&x-goog-date=20260101T000000Z&x-goog-expires=45&x-goog-signedheaders=host" +
+    "&x-goog-signature=" + "a1".repeat(256) + "&part=a+b&part=c";
   const created = await call(endpoint, "POST", { alias: "signed", url: signed });
   expect(created.status).toBe(201);
   expect(await created.json()).toMatchObject({ expiresAt: "2026-01-01T00:00:45Z" });
