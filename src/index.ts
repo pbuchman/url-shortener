@@ -1,5 +1,5 @@
 import { expiry, InvalidData } from "./expiry";
-import { createLink, getLink, revokeLink, validAlias, type Link } from "./links";
+import { clearExpired, createLink, getLink, revokeLink, validAlias, type Link } from "./links";
 
 type Bindings = { DB: D1Database; PUBLIC_ORIGIN: string; ACCESS_AUD: string };
 const privacy = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
@@ -96,6 +96,10 @@ async function admin(request: Request, path: string, env: Bindings) {
 }
 
 export default {
+  async scheduled(_event: ScheduledController, env: Bindings) {
+    await clearExpired(env.DB, now());
+  },
+
   async fetch(request: Request, env: Bindings, ctx: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     try {

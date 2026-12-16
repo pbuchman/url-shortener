@@ -75,3 +75,22 @@ test("A07 erases revoked targets, preserves first revocation time and locks the 
   expect(await createLink(env.DB, { ...target, alias: "kill" })).toBeNull();
   expect(await revokeLink(env.DB, "absent", 110)).toBeNull();
 });
+
+test("A13 scheduled cleanup clears only elapsed targets, keeps all aliases and is repeatable", async () => {
+  const { default: worker } = await import("../src/index");
+  const { createScheduledController } = await import("cloudflare:test");
+  const due = Math.floor(Date.now() / 1000);
+  await createLink(env.DB, { ...target, alias: "elapsed", expires: due });
+  await createLink(env.DB, { ...target, alias: "future", expires: due + 600 });
+  await createLink(env.DB, { ...target, alias: "forever", expires: null });
+  expect((await getLink(env.DB, "elapsed"))?.target_url).toBe(target.url);
+  for (let i = 0; i < 2; i++) {
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env);
+    expect(await getLink(env.DB, "elapsed")).toMatchObject({
+      target_url: null, expires_at: due, revoked_at: null,
+    });
+    expect((await getLink(env.DB, "future"))?.target_url).toBe(target.url);
+    expect((await getLink(env.DB, "forever"))?.target_url).toBe(target.url);
+  }
+  expect(await createLink(env.DB, { ...target, alias: "elapsed" })).toBeNull();
+});

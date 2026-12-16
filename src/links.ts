@@ -45,3 +45,9 @@ export function revokeLink(db: D1Database, alias: string, now: number): Promise<
     "WHERE alias = ? RETURNING *",
   ).bind(now, alias).first<Link>();
 }
+
+export async function clearExpired(db: D1Database, now: number): Promise<void> {
+  await db.prepare(
+    "UPDATE links SET target_url = NULL WHERE expires_at <= ? AND target_url IS NOT NULL",
+  ).bind(now).run();
+}
