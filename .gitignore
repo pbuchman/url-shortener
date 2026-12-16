@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.superpowers/
+.dev.vars*
+.env*
+*.local.*
+wrangler.*
+!wrangler.example.jsonc
+dist/
+coverage/
+*.log
+.DS_Store
