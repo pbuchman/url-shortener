@@ -8,7 +8,7 @@ import type { LinkInfo } from "../src/contract";
 
 const icons = {
   logo: Link2, keyboard: Keyboard, user: UserRound, logout: LogOut, plus: Plus, search: Search,
-  copy: Copy, download: Download, clock: Clock3, ban: Ban, close: X, eye: Eye, hide: EyeOff,
+  copy: Copy, download: Download, clock: Clock3, ban: Ban, close: X,
 };
 export const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const icon = (shape: typeof Link2) => createElement(shape, { "aria-hidden": "true", focusable: "false" });
@@ -21,7 +21,7 @@ export function initIcons() {
 export function revealButton(shown: boolean, pending = false) {
   const button = el("reveal");
   button.setAttribute("aria-expanded", String(shown));
-  button.replaceChildren(icon(shown || pending ? EyeOff : Eye), shown ? "Ukryj" : pending ? "Anuluj" : "Pokaż pełny adres");
+  button.replaceChildren(icon(shown || pending ? EyeOff : Eye), shown ? "Hide" : pending ? "Cancel" : "Show full URL");
 }
 function badge(link: LinkInfo) {
   const host = link.targetHost ?? "";
@@ -38,8 +38,9 @@ function badge(link: LinkInfo) {
   return result;
 }
 
-const dates = new Intl.DateTimeFormat("pl-PL", { dateStyle: "medium", timeStyle: "medium" });
-export const exact = (date: string | null) => date ? dates.format(new Date(date)) : "Bezterminowo";
+const relative = new Intl.RelativeTimeFormat("en", { style: "short" });
+const dates = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "medium" });
+export const exact = (date: string | null) => date ? dates.format(new Date(date)) : "Never";
 export function isActive(link: LinkInfo) {
   return link.status === "active" && (!link.expiresAt || Date.parse(link.expiresAt) > Date.now());
 }
@@ -48,11 +49,11 @@ export function renderStatus(node: HTMLElement, link: LinkInfo) {
   const revoked = link.status === "revoked";
   const expired = !isActive(link);
   node.className = "state " + (revoked ? "revoked" : expired ? "expired" : seconds <= 86400 ? "expiring" : "active");
-  node.textContent = revoked ? "Cofnięty" : expired ? "Wygasł" : !link.expiresAt ? "Bezterminowo"
-    : seconds < 60 ? "Za " + seconds + " s"
-    : seconds < 3600 ? "Za " + Math.ceil(seconds / 60) + " min"
-    : seconds < 172800 ? "Za " + Math.ceil(seconds / 3600) + " godz."
-    : "Za " + Math.ceil(seconds / 86400) + " dni";
+  node.textContent = revoked ? "Revoked" : expired ? "Expired" : !link.expiresAt ? "No expiry"
+    : seconds < 60 ? relative.format(seconds, "second")
+    : seconds < 3600 ? relative.format(Math.ceil(seconds / 60), "minute")
+    : seconds < 172800 ? relative.format(Math.ceil(seconds / 3600), "hour")
+    : relative.format(Math.ceil(seconds / 86400), "day");
   node.title = exact(link.revokedAt ?? link.expiresAt);
 }
 export function row(link: LinkInfo) {
@@ -61,14 +62,14 @@ export function row(link: LinkInfo) {
   item.dataset.alias = link.alias;
   const name = document.createElement("button");
   name.className = "name";
-  name.setAttribute("aria-label", "Szczegóły: " + link.alias);
+  name.setAttribute("aria-label", "Details for " + link.alias);
   const label = document.createElement("span");
   label.className = "label";
   const alias = document.createElement("strong");
   alias.textContent = link.alias;
   alias.title = link.alias;
   const host = document.createElement("small");
-  host.textContent = link.targetHost ?? "Cel niedostępny";
+  host.textContent = link.targetHost ?? "Destination unavailable";
   label.append(alias, host);
   name.append(badge(link), label);
   const state = document.createElement("span");
@@ -77,8 +78,8 @@ export function row(link: LinkInfo) {
   if (isActive(link)) {
     const copy = document.createElement("button");
     copy.className = "icon copy";
-    copy.title = "Kopiuj link";
-    copy.setAttribute("aria-label", "Kopiuj link: " + link.alias);
+    copy.title = "Copy link";
+    copy.setAttribute("aria-label", "Copy link: " + link.alias);
     copy.append(icon(Copy));
     item.append(copy);
   }
@@ -129,7 +130,7 @@ export function details(link: LinkInfo | undefined) {
   el("selected").textContent = link.alias;
   renderStatus(el("state"), link);
   el("short").textContent = link.shortUrl.replace(/^https:\/\//, "");
-  el("host").textContent = active ? link.targetHost : "Niedostępny";
+  el("host").textContent = active ? link.targetHost : "Unavailable";
   el("created").textContent = exact(link.createdAt);
   el("expires").textContent = exact(link.expiresAt);
   el("revoked").textContent = link.revokedAt ? exact(link.revokedAt) : "";

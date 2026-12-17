@@ -64,10 +64,10 @@ function lock() {
   rows.replaceChildren();
   detail.replaceChildren();
   const heading = document.createElement("h1");
-  heading.textContent = "Sesja wygasła";
+  heading.textContent = "Session expired";
   const retry = document.createElement("button");
   retry.className = "primary";
-  retry.textContent = "Zaloguj ponownie";
+  retry.textContent = "Sign in again";
   retry.onclick = () => location.reload();
   const main = document.querySelector("main")!;
   main.classList.add("title");
@@ -177,8 +177,8 @@ async function load(append = false, focusAlias = selected?.alias) {
     rows.replaceChildren(...links.map(row));
     empty.hidden = true;
     if (!links.length) {
-      if (q || filter !== "all") emptyState("Brak wyników", "Zmień nazwę lub filtr.", "Wyczyść filtry", () => { reset(); void load(); });
-      else emptyState("Nie masz jeszcze linków", "Utwórz pierwszy krótki link.", "Dodaj link", () => openEditor());
+      if (q || filter !== "all") emptyState("No results", "Try a different search or filter.", "Clear filters", () => { reset(); void load(); });
+      else emptyState("No links yet", "Create your first short link.", "Add link", () => openEditor());
     }
     const match = links.find(item => item.alias === focusAlias);
     if (drawer.open && !match) drawer.close();
@@ -194,7 +194,7 @@ async function load(append = false, focusAlias = selected?.alias) {
       drawer.close();
     }
     more.hidden = true;
-    emptyState("Nie udało się wczytać linków", "Sprawdź połączenie i spróbuj ponownie.", "Spróbuj ponownie", () => void load(append));
+    emptyState("Couldn’t load links", "Check your connection and try again.", "Try again", () => void load(append));
   } finally {
     if (id === loadId) {
       rows.setAttribute("aria-busy", "false");
@@ -224,7 +224,7 @@ async function reveal() {
     if (locked || id !== disclosureId) return;
     conceal();
     if (e instanceof RequestError && (e.status === 410 || e.status === 404)) void load();
-    toast("Nie można pokazać adresu. Sprawdź stan linku.");
+    toast("Couldn’t show the URL. Check the link status.");
   }
 }
 async function checkVisible(link: LinkInfo, id: number) {
@@ -237,17 +237,17 @@ async function checkVisible(link: LinkInfo, id: number) {
   } catch {
     if (id === disclosureId && !locked) {
       conceal();
-      toast("Adres ukryty. Nie udało się sprawdzić dostępu.");
+      toast("URL hidden because we couldn’t verify access.");
     }
   }
 }
 async function copy(link: LinkInfo) {
-  if (!isActive(link)) return toast("Link jest nieaktywny.");
+  if (!isActive(link)) return toast("This link is inactive.");
   try {
     await navigator.clipboard.writeText(link.shortUrl);
-    toast("Skopiowano krótki link.");
+    toast("Short link copied.");
   } catch {
-    toast("Nie udało się skopiować. Zaznacz krótki adres w szczegółach.");
+    toast("Couldn’t copy the link. Select the short URL in the details to copy it manually.");
   }
 }
 
@@ -265,12 +265,12 @@ function openEditor(link?: LinkInfo) {
   editing = link;
   form.reset();
   editor.querySelector("[role=alert]")!.textContent = "";
-  el("edit-title").textContent = link ? "Zmień ważność" : "Nowy link";
+  el("edit-title").textContent = link ? "Change expiry" : "New link";
   el("new-fields").hidden = !!link;
   destination.disabled = alias.disabled = !!link;
   el("edited").hidden = !link;
   el("edited").textContent = link?.shortUrl ?? "";
-  form.querySelector("button[type=submit]")!.textContent = link ? "Zapisz ważność" : "Utwórz link";
+  form.querySelector("button[type=submit]")!.textContent = link ? "Save expiry" : "Create link";
   const cap = link?.maxExpiresAt ? Date.parse(link.maxExpiresAt) : Infinity;
   for (const option of ttl.options) {
     option.disabled = option.value === "permanent" ? Number.isFinite(cap) :
@@ -281,8 +281,8 @@ function openEditor(link?: LinkInfo) {
   if (link?.expiresAt) date.value = localTime(Date.parse(link.expiresAt));
   ttl.value = link ? (link.expiresAt ? "custom" : "permanent") : "2592000";
   el("limit").textContent = link?.maxExpiresAt
-    ? (link.canExtend ? "Najpóźniej: " : "Możesz tylko skrócić ważność. Obecny limit: ") + exact(link.maxExpiresAt)
-    : link ? "" : "Ważność linku nie przedłuża dostępu do pliku źródłowego.";
+    ? (link.canExtend ? "Latest possible expiry is " : "You can only shorten this link’s lifetime. It expires on ") + exact(link.maxExpiresAt)
+    : link ? "" : "Extending the link won’t extend access to the original file.";
   customTime();
   editor.showModal();
   (link ? ttl : destination).focus();
@@ -325,21 +325,21 @@ async function save(operation: "create" | "edit" | "revoke") {
     await load(false, result.alias);
     if (locked) return;
     if (operation === "create" && mobile.matches && selected?.alias === result.alias) showDetails();
-    toast(operation === "create" ? "Utworzono link." : operation === "edit" ? "Zapisano ważność." : "Cofnięto dostęp.");
+    toast(operation === "create" ? "Link created." : operation === "edit" ? "Expiry updated." : "Link revoked.");
   } catch (e) {
     if (locked) return;
     const status = e instanceof RequestError ? e.status : 0;
     if (status === 409 && operation === "create") {
-      error.textContent = "Ten alias jest już zarezerwowany. Wybierz inny.";
+      error.textContent = "This alias is already reserved. Choose another.";
       alias.focus();
     } else if (status === 409 || status === 410 || status === 404) {
       modal.close();
       await load();
-      toast("Stan linku się zmienił. Sprawdź aktualne szczegóły.");
+      toast("This link has changed. Check its current details.");
     } else if (status === 400) {
-      error.textContent = operation === "create" ? "Sprawdź adres HTTPS, alias i termin ważności." : "Wybierz prawidłowy termin w granicach ważności źródła.";
+      error.textContent = operation === "create" ? "Check the HTTPS URL, alias and expiry." : "Choose a valid date within the destination’s lifetime.";
     } else {
-      error.textContent = "Nie udało się potwierdzić zapisu. Sprawdź listę przed ponowną próbą.";
+      error.textContent = "Couldn’t confirm the change. Check the list before trying again.";
     }
   } finally {
     saving = false;
