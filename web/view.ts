@@ -7,7 +7,7 @@ import qrcode from "qrcode-generator";
 import type { LinkInfo } from "../src/contract";
 
 const icons = {
-  logo: Link2, keyboard: Keyboard, user: UserRound, logout: LogOut, plus: Plus, search: Search,
+  keyboard: Keyboard, user: UserRound, logout: LogOut, plus: Plus, search: Search,
   copy: Copy, download: Download, clock: Clock3, ban: Ban, close: X,
 };
 export const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

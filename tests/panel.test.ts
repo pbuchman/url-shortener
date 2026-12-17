@@ -51,7 +51,7 @@ beforeAll(async () => { await applyD1Migrations(env.DB, env.MIGRATIONS); });
 beforeEach(async () => { await env.DB.prepare("DELETE FROM links").run(); });
 
 test("A02 A03: user and service audiences, identities and hosts are not interchangeable", async () => {
-  for (const path of ["/", "/app.js", endpoint, endpoint + "/known", endpoint + "/known/reveal"]) {
+  for (const path of ["/", "/favicon.svg", "/favicon.ico", "/app.js", endpoint, endpoint + "/known", endpoint + "/known/reveal"]) {
     for (const ctx of [createExecutionContext(), session("wrong"), session(env.ACCESS_AUD),
       session(aud, ""), session(aud, "someone@example.com"),
       Object.assign(createExecutionContext(), { access: { aud, getIdentity: async () => undefined } }),
@@ -265,13 +265,16 @@ test("A07: stale D1 writes fail even if revoked or expired between read and writ
 
 test("A14: same-origin assets and HTML carry no sample targets, provider data or device credentials", async () => {
   for (const [path, type] of [["/", "text/html"], ["/app.js", "text/javascript"], ["/app.css", "text/css"],
+    ["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"],
     ["/manrope.woff2", "font/woff2"], ["/manrope-ext.woff2", "font/woff2"], ["/licenses.txt", "text/plain"]] as const) {
     const r = await call(path);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toContain(type);
     safe(r);
     expect((await call(path, "GET", undefined, session(env.ACCESS_AUD))).status).toBe(403);
-    if (!type.startsWith("font")) {
+    if (type === "image/x-icon") {
+      expect([...new Uint8Array(await r.arrayBuffer()).slice(0, 4)]).toEqual([0, 0, 1, 0]);
+    } else if (!type.startsWith("font")) {
       const content = await r.text();
       expect(content).not.toMatch(/cf-access-client|localStorage|tatry-zima|prototyp|X-Goog-Signature/i);
       for (const secret of [env.ACCESS_AUD, config.ADMIN_ACCESS_AUD, config.ADMIN_EMAIL]) {
