@@ -5,10 +5,17 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "routes": [{ "pattern": "s.example.com", "custom_domain": true }],
+  "routes": [
+    { "pattern": "s.example.com", "custom_domain": true },
+    { "pattern": "links.example.com", "custom_domain": true }
+  ],
   "vars": {
     "PUBLIC_ORIGIN": "https://s.example.com",
-    "ACCESS_AUD": "example-app-audience"
+    "ACCESS_AUD": "example-app-audience",
+    "ADMIN_ORIGIN": "https://links.example.com",
+    "ADMIN_ACCESS_AUD": "example-panel-audience",
+    "ADMIN_EMAIL": "owner@example.com",
+    "SHARE_HOST": "share.example.com"
   },
   "d1_databases": [{
     "binding": "DB",

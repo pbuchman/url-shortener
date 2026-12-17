@@ -51,3 +51,16 @@ export async function clearExpired(db: D1Database, now: number): Promise<void> {
     "UPDATE links SET target_url = NULL WHERE expires_at <= ? AND target_url IS NOT NULL",
   ).bind(now).run();
 }
+
+export function changeExpiry(
+  db: D1Database, alias: string, previous: number | null, next: number | null, now: number,
+): Promise<Link | null> {
+  // Check again at the database, including the time spent waiting for the write.
+  // IS compares two nullable timestamps; a stale writer must never revive a link.
+  return db.prepare(
+    "UPDATE links SET expires_at = ?1 WHERE alias = ?2 AND expires_at IS ?3 " +
+    "AND revoked_at IS NULL AND target_url IS NOT NULL " +
+    "AND (expires_at IS NULL OR expires_at > max(?4, unixepoch())) " +
+    "AND (?1 IS NULL OR ?1 > max(?4, unixepoch())) RETURNING *",
+  ).bind(next, alias, previous, now).first<Link>();
+}
