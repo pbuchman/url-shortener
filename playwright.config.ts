@@ -9,7 +9,7 @@ export default defineConfig({
   use: {
     baseURL, channel: "chrome", headless: true,
     permissions: ["clipboard-read", "clipboard-write"],
-    viewport: { width: 1440, height: 900 }, locale: "pl-PL", timezoneId: "Europe/Warsaw",
+    viewport: { width: 1440, height: 900 }, locale: "en-US", timezoneId: "Europe/Warsaw",
   },
   webServer: {
     command: "node scripts/preview.mjs",
