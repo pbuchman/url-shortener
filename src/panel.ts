@@ -1,3 +1,4 @@
+import { asset } from "./assets";
 import { expiry, InvalidData, sourceDeadline, timestamp } from "./expiry";
 import { body, iso, metadata, now, reserve, response, statusOf, type Bindings } from "./http";
 import { changeExpiry, getLink, revokeLink, validAlias, type Link } from "./links";
@@ -60,7 +61,7 @@ const filters = {
   revoked: "revoked_at IS NOT NULL",
 };
 const orders = {
-  newest: "created_at DESC, alias",
+  newest: "created_at DESC, rowid DESC",
   expiry: "expires_at IS NULL, expires_at, alias",
   alias: "alias COLLATE NOCASE, alias",
 };
@@ -114,6 +115,7 @@ async function edit(request: Request, env: Bindings, link: Link) {
 async function route(request: Request, url: URL, env: Bindings): Promise<Response> {
   const path = url.pathname;
   const { method } = request;
+  if (!path.startsWith("/api/")) return asset(path, method, env.PUBLIC_ORIGIN);
   if (path === "/api/links") {
     if (method === "GET") return Response.json(await list(url.searchParams, env));
     if (method !== "POST") return response(405, { Allow: "GET, POST" });

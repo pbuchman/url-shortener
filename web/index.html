@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Moje linki · Links</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap spread">
+      <div class="flex">
+        <div class="brand"><span data-icon="logo"></span>Links</div>
+        <span class="domain">{{host}}</span>
+      </div>
+      <div class="flex user">
+        <button id="help" class="icon" aria-label="Skróty klawiaturowe" title="Skróty klawiaturowe (?)" data-icon="keyboard"></button>
+        <span class="avatar" data-icon="user"></span><small>Administrator</small>
+        <a id="logout" class="icon" aria-label="Wyloguj" title="Wyloguj z Cloudflare Access" href="/cdn-cgi/access/logout" data-icon="logout"></a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="spread title">
+      <h1>Moje linki</h1>
+      <button class="primary" id="create" data-icon="plus">Nowy link</button>
+    </div>
+    <div class="split">
+      <section id="catalog" aria-label="Lista linków">
+        <div class="tools">
+          <div class="field" data-icon="search">
+            <input id="search" type="search" aria-label="Szukaj linków" placeholder="Szukaj po nazwie lub domenie" maxlength="255" autocomplete="off" spellcheck="false">
+            <kbd id="shortcut">⌘ K</kbd>
+          </div>
+          <select id="sort" aria-label="Sortowanie">
+            <option value="newest">Najnowsze</option>
+            <option value="expiry">Wygasają najpierw</option>
+            <option value="alias">Nazwa A–Z</option>
+          </select>
+        </div>
+        <nav id="filters" aria-label="Stan linku">
+          <button data-filter="all" aria-pressed="true">Wszystkie</button>
+          <button data-filter="active" aria-pressed="false">Aktywne</button>
+          <button data-filter="expiring" aria-pressed="false" title="Wygasają w ciągu 24 godzin">Wygasają</button>
+          <button data-filter="expired" aria-pressed="false">Wygasłe</button>
+          <button data-filter="revoked" aria-pressed="false">Cofnięte</button>
+        </nav>
+        <div id="rows" aria-busy="true"></div>
+        <div id="empty" role="status"><h2>Wczytywanie…</h2><p></p><button hidden></button></div>
+        <button id="more" class="outline" hidden>Wczytaj kolejne</button>
+      </section>
+      <section id="detail" aria-labelledby="selected" tabindex="-1" hidden>
+        <div class="spread top">
+          <div class="flex"><span id="badge"></span><h2 id="selected"></h2></div>
+          <span id="state"></span>
+        </div>
+        <div class="spread url">
+          <span id="short"></span>
+          <button class="icon" data-icon="copy" aria-label="Kopiuj link" id="copy" title="Kopiuj link"></button>
+        </div>
+        <div id="qzone">
+          <div id="qr" role="img" aria-label="Kod QR krótkiego linku"></div>
+          <button class="outline" data-icon="download" id="download">Pobierz kod QR</button>
+        </div>
+        <dl>
+          <div><dt>Cel</dt><dd><span id="host"></span><button id="reveal" aria-controls="full" aria-expanded="false">Pokaż pełny adres</button></dd></div>
+          <div id="disclosure" hidden><code id="full" dir="ltr"></code></div>
+          <div><dt>Utworzono</dt><dd id="created"></dd></div>
+          <div><dt>Ważność</dt><dd id="expires"></dd></div>
+          <div id="withdrawn" hidden><dt>Cofnięto</dt><dd id="revoked"></dd></div>
+        </dl>
+        <div class="spread actions" id="actions">
+          <button class="outline" data-icon="clock" id="edit">Zmień ważność</button>
+          <button class="danger" data-icon="ban" id="revoke">Cofnij dostęp</button>
+        </div>
+      </section>
+    </div>
+    <noscript>Włącz JavaScript, aby zarządzać linkami.</noscript>
+  </main>
+
+  <dialog id="drawer" aria-label="Szczegóły linku">
+    <div class="spread"><strong>Szczegóły linku</strong>
+      <button class="icon" data-close data-icon="close" aria-label="Zamknij szczegóły"></button>
+    </div>
+  </dialog>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <div class="spread"><h2 id="edit-title">Nowy link</h2>
+      <button class="icon" data-close data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <form autocomplete="off">
+      <div id="new-fields">
+        <label for="destination">Adres docelowy</label>
+        <input id="destination" type="url" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://…" maxlength="32768">
+        <label for="alias">Alias</label>
+        <input id="alias" maxlength="64" minlength="3" pattern="[a-zA-Z0-9_\-]{3,64}" placeholder="Nadamy automatycznie" autocapitalize="off" spellcheck="false" aria-describedby="rules">
+        <small id="rules">3–64 znaki: litery A–Z i a–z, cyfry, łącznik lub podkreślenie.</small>
+      </div>
+      <p class="url" id="edited" hidden></p>
+      <label for="ttl">Ważność od teraz</label>
+      <select id="ttl">
+        <option value="3600">Godzina</option>
+        <option value="86400">Doba</option>
+        <option value="604800">Tydzień</option>
+        <option value="2592000" selected>30 dni</option>
+        <option value="custom">Do wskazanej daty</option>
+        <option value="permanent">Bezterminowo</option>
+      </select>
+      <div id="custom" hidden>
+        <label for="date">Data i godzina lokalna</label>
+        <input id="date" type="datetime-local" step="1">
+      </div>
+      <small id="limit"></small>
+      <p role="alert"></p>
+      <div class="spread">
+        <button type="button" data-close>Anuluj</button>
+        <button type="submit" class="primary">Utwórz link</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <div class="spread"><h2 id="confirm-title">Cofnąć dostęp?</h2>
+      <button class="icon" data-close data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <p class="url" id="removing"></p>
+    <p>Link przestanie działać dla wszystkich. Nazwa pozostanie zarezerwowana na stałe.</p>
+    <p role="alert"></p>
+    <div class="spread">
+      <button data-close autofocus>Anuluj</button>
+      <button class="outline danger" id="remove">Cofnij dostęp</button>
+    </div>
+  </dialog>
+  <dialog id="keys" aria-labelledby="keys-title">
+    <div class="spread"><h2 id="keys-title">Skróty klawiaturowe</h2>
+      <button class="icon" data-close data-icon="close" aria-label="Zamknij"></button>
+    </div>
+    <dl>
+      <div><dt>Szukaj</dt><dd><kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd></dd></div>
+      <div><dt>Wybierz link</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
+      <div><dt>Przejdź do szczegółów</dt><dd><kbd>Enter</kbd></dd></div>
+      <div><dt>Kopiuj link</dt><dd><kbd>C</kbd></dd></div>
+      <div><dt>Nowy link</dt><dd><kbd>N</kbd></dd></div>
+      <div><dt>Wyjdź z wyszukiwania lub zamknij okno</dt><dd><kbd>Esc</kbd></dd></div>
+      <div><dt>Pokaż skróty</dt><dd><kbd>?</kbd></dd></div>
+    </dl>
+  </dialog>
+  <p id="notice" role="status"></p>
+</body>
+</html>

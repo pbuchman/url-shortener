@@ -262,3 +262,30 @@ test("A07: stale D1 writes fail even if revoked or expired between read and writ
   expect(await changeExpiry(env.DB, "late", t - 1, null, t - 5)).toBeNull();
   expect(await changeExpiry(env.DB, "late", null, t + 60, t)).toBeNull();
 });
+
+test("A14: same-origin assets and HTML carry no sample targets, provider data or device credentials", async () => {
+  for (const [path, type] of [["/", "text/html"], ["/app.js", "text/javascript"], ["/app.css", "text/css"],
+    ["/manrope.woff2", "font/woff2"], ["/manrope-ext.woff2", "font/woff2"], ["/licenses.txt", "text/plain"]] as const) {
+    const r = await call(path);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain(type);
+    safe(r);
+    expect((await call(path, "GET", undefined, session(env.ACCESS_AUD))).status).toBe(403);
+    if (!type.startsWith("font")) {
+      const content = await r.text();
+      expect(content).not.toMatch(/cf-access-client|localStorage|tatry-zima|prototyp|X-Goog-Signature/i);
+      for (const secret of [env.ACCESS_AUD, config.ADMIN_ACCESS_AUD, config.ADMIN_EMAIL]) {
+        expect(content).not.toContain(secret);
+      }
+    }
+  }
+  expect((await call("/licenses.txt")).status).toBe(200);
+});
+
+test("A04: newest order keeps the last reservation first when creation seconds tie", async () => {
+  const t = now();
+  for (const alias of ["alpha", "zulu"]) {
+    await createLink(env.DB, { alias, now: t, expires: null, url: target });
+  }
+  expect((await list()).links.map(link => link.alias)).toEqual(["zulu", "alpha"]);
+});

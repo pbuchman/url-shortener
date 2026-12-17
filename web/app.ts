@@ -1,0 +1,446 @@
+import type { LinkInfo, Page } from "../src/contract";
+import { details, download, el, exact, initIcons, isActive, renderStatus, revealButton, row } from "./view";
+
+const search = el<HTMLInputElement>("search");
+const sort = el<HTMLSelectElement>("sort");
+const rows = el("rows");
+const detail = el("detail");
+const drawer = el<HTMLDialogElement>("drawer");
+const editor = el<HTMLDialogElement>("editor");
+const confirm = el<HTMLDialogElement>("confirm");
+const keys = el<HTMLDialogElement>("keys");
+const form = editor.querySelector("form")!;
+const destination = el<HTMLInputElement>("destination");
+const alias = el<HTMLInputElement>("alias");
+const ttl = el<HTMLSelectElement>("ttl");
+const date = el<HTMLInputElement>("date");
+const mobile = matchMedia("(max-width: 850px)");
+const filters = document.querySelectorAll<HTMLButtonElement>("[data-filter]");
+const empty = el("empty");
+const more = el<HTMLButtonElement>("more");
+const url = (link: LinkInfo) => "/api/links/" + link.alias;
+let links: LinkInfo[] = [];
+let selected: LinkInfo | undefined;
+let editing: LinkInfo | undefined;
+let filter = "all";
+let next: number | null = null;
+let locked = false;
+let saving = false;
+let loadId = 0;
+let disclosureId = 0;
+let disclosure: AbortController | undefined;
+let watch = 0;
+let expiryTimer = 0;
+let toastTimer = 0;
+let searchTimer = 0;
+
+function toast(message: string) {
+  const notice = el("notice");
+  clearTimeout(toastTimer);
+  (drawer.open ? drawer : document.body).append(notice);
+  notice.textContent = message;
+  toastTimer = window.setTimeout(() => { notice.textContent = ""; }, 3200);
+}
+function conceal() {
+  disclosureId++;
+  disclosure?.abort();
+  disclosure = undefined;
+  clearTimeout(watch);
+  el("full").replaceChildren();
+  el("disclosure").hidden = true;
+  revealButton(false);
+}
+function lock() {
+  if (locked) return;
+  locked = true;
+  loadId++;
+  clearTimeout(expiryTimer);
+  clearTimeout(searchTimer);
+  conceal();
+  form.reset();
+  for (const dialog of [editor, confirm, keys, drawer]) dialog.close();
+  selected = editing = undefined;
+  links = [];
+  rows.replaceChildren();
+  detail.replaceChildren();
+  const heading = document.createElement("h1");
+  heading.textContent = "Sesja wygasła";
+  const retry = document.createElement("button");
+  retry.className = "primary";
+  retry.textContent = "Zaloguj ponownie";
+  retry.onclick = () => location.reload();
+  const main = document.querySelector("main")!;
+  main.classList.add("title");
+  main.replaceChildren(heading, retry);
+  for (const dialog of [editor, confirm, keys, drawer]) dialog.replaceChildren();
+  el("help").hidden = true;
+  retry.focus();
+}
+class RequestError extends Error {
+  constructor(readonly status: number) { super(); }
+}
+async function request<T>(path: string, method = "GET", data?: object, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(15_000);
+  const r = await fetch(path, {
+    method, redirect: "manual", credentials: "same-origin", cache: "no-store",
+    headers: { "X-Links-Admin": "1", "X-Requested-With": "XMLHttpRequest", "Content-Type": "application/json" },
+    body: data ? JSON.stringify(data) : null, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403 ||
+      (r.ok && !r.headers.get("content-type")?.includes("application/json"))) {
+    lock();
+    throw new RequestError(401);
+  }
+  if (!r.ok) throw new RequestError(r.status);
+  return r.json() as Promise<T>;
+}
+function emptyState(title: string, message: string, action: string, run: () => void) {
+  empty.hidden = false;
+  empty.querySelector("h2")!.textContent = title;
+  empty.querySelector("p")!.textContent = message;
+  const button = empty.querySelector("button")!;
+  button.hidden = !action;
+  button.textContent = action;
+  button.onclick = run;
+}
+function reset() {
+  search.value = "";
+  sort.value = "newest";
+  setFilter("all");
+}
+function setFilter(value: string) {
+  filter = value;
+  for (const button of filters) button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+}
+function select(link?: LinkInfo) {
+  conceal();
+  selected = link;
+  for (const item of rows.querySelectorAll<HTMLElement>(".row")) {
+    const current = item.dataset.alias === link?.alias;
+    item.classList.toggle("current", current);
+    item.querySelector(".name")!.setAttribute("aria-current", String(current));
+  }
+  details(link);
+}
+function showDetails() {
+  if (!selected || locked) return;
+  if (mobile.matches && !drawer.open) {
+    drawer.append(detail);
+    drawer.showModal();
+  }
+  detail.focus();
+}
+function scheduleExpiry() {
+  clearTimeout(expiryTimer);
+  const due = Math.min(...links.filter(link => link.status === "active" && link.expiresAt)
+    .map(link => Date.parse(link.expiresAt!)));
+  if (!Number.isFinite(due)) return;
+  expiryTimer = window.setTimeout(() => {
+    if (locked) return;
+    if (Date.now() >= due) {
+      conceal();
+      void load();
+    } else {
+      for (const [i, node] of rows.querySelectorAll<HTMLElement>(".state").entries()) renderStatus(node, links[i]!);
+      if (selected) renderStatus(el("state"), selected);
+      scheduleExpiry();
+    }
+  }, Math.max(100, Math.min(60_000, due - Date.now())));
+}
+async function load(append = false, focusAlias = selected?.alias) {
+  if (locked) return;
+  clearTimeout(searchTimer);
+  const id = ++loadId;
+  conceal();
+  rows.setAttribute("aria-busy", "true");
+  more.disabled = true;
+  const params = new URLSearchParams({ filter, sort: sort.value, offset: String(append ? next : 0) });
+  const q = search.value.trim();
+  // Never send a pasted destination (especially a signature) in a query.
+  if (q) params.set("q", /[/?#@]/.test(q) ? "!" : q);
+  try {
+    const page = await request<Page>("/api/links?" + params);
+    if (id !== loadId) return;
+    const items = append ? [...links, ...page.links] : page.links;
+    let offset = page.nextOffset;
+    // After an edit, reconcile the pages the owner has already loaded. A
+    // refresh of only the first page would select a different alias.
+    while (!append && focusAlias && items.length < links.length && offset !== null) {
+      params.set("offset", String(offset));
+      const extra = await request<Page>("/api/links?" + params);
+      if (id !== loadId) return;
+      items.push(...extra.links);
+      offset = extra.nextOffset;
+    }
+    links = [...new Map(items.map(item => [item.alias, item])).values()];
+    next = offset;
+    rows.replaceChildren(...links.map(row));
+    empty.hidden = true;
+    if (!links.length) {
+      if (q || filter !== "all") emptyState("Brak wyników", "Zmień nazwę lub filtr.", "Wyczyść filtry", () => { reset(); void load(); });
+      else emptyState("Nie masz jeszcze linków", "Utwórz pierwszy krótki link.", "Dodaj link", () => openEditor());
+    }
+    const match = links.find(item => item.alias === focusAlias);
+    if (drawer.open && !match) drawer.close();
+    select(match ?? links[0]);
+    more.hidden = next === null;
+    scheduleExpiry();
+  } catch {
+    if (id !== loadId || locked) return;
+    if (!append) {
+      links = [];
+      rows.replaceChildren();
+      select();
+      drawer.close();
+    }
+    more.hidden = true;
+    emptyState("Nie udało się wczytać linków", "Sprawdź połączenie i spróbuj ponownie.", "Spróbuj ponownie", () => void load(append));
+  } finally {
+    if (id === loadId) {
+      rows.setAttribute("aria-busy", "false");
+      more.disabled = false;
+    }
+  }
+}
+
+async function reveal() {
+  const link = selected;
+  if (disclosure || !el("disclosure").hidden) return conceal();
+  if (!link || !isActive(link)) return void load();
+  const id = ++disclosureId;
+  disclosure = new AbortController();
+  const { signal } = disclosure;
+  revealButton(false, true);
+  try {
+    const result = await request<{url: string}>(url(link) + "/reveal", "POST", undefined, signal);
+    if (locked || id !== disclosureId || link !== selected || document.hidden || !isActive(link)) return;
+    // The URL exists only in this text node. It never enters list state, an
+    // attribute, a hyperlink, a clipboard operation or the page address.
+    el("full").textContent = result.url;
+    el("disclosure").hidden = false;
+    revealButton(true);
+    watch = window.setTimeout(() => void checkVisible(link, id), 15_000);
+  } catch (e) {
+    if (locked || id !== disclosureId) return;
+    conceal();
+    if (e instanceof RequestError && (e.status === 410 || e.status === 404)) void load();
+    toast("Nie można pokazać adresu. Sprawdź stan linku.");
+  }
+}
+async function checkVisible(link: LinkInfo, id: number) {
+  if (locked || disclosureId !== id) return;
+  try {
+    const current = await request<LinkInfo>(url(link));
+    if (id !== disclosureId) return;
+    if (!isActive(current) || current.expiresAt !== link.expiresAt) return void load();
+    watch = window.setTimeout(() => void checkVisible(link, id), 15_000);
+  } catch {
+    if (id === disclosureId && !locked) {
+      conceal();
+      toast("Adres ukryty. Nie udało się sprawdzić dostępu.");
+    }
+  }
+}
+async function copy(link: LinkInfo) {
+  if (!isActive(link)) return toast("Link jest nieaktywny.");
+  try {
+    await navigator.clipboard.writeText(link.shortUrl);
+    toast("Skopiowano krótki link.");
+  } catch {
+    toast("Nie udało się skopiować. Zaznacz krótki adres w szczegółach.");
+  }
+}
+
+function localTime(value: number) {
+  const instant = new Date(value);
+  return new Date(value - instant.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+function customTime() {
+  date.required = ttl.value === "custom";
+  el("custom").hidden = !date.required;
+}
+function openEditor(link?: LinkInfo) {
+  if (locked || saving) return;
+  conceal();
+  editing = link;
+  form.reset();
+  editor.querySelector("[role=alert]")!.textContent = "";
+  el("edit-title").textContent = link ? "Zmień ważność" : "Nowy link";
+  el("new-fields").hidden = !!link;
+  destination.disabled = alias.disabled = !!link;
+  el("edited").hidden = !link;
+  el("edited").textContent = link?.shortUrl ?? "";
+  form.querySelector("button[type=submit]")!.textContent = link ? "Zapisz ważność" : "Utwórz link";
+  const cap = link?.maxExpiresAt ? Date.parse(link.maxExpiresAt) : Infinity;
+  for (const option of ttl.options) {
+    option.disabled = option.value === "permanent" ? Number.isFinite(cap) :
+      option.value !== "custom" && Date.now() + Number(option.value) * 1000 > cap;
+  }
+  date.min = localTime(Date.now() + 1000);
+  date.max = Number.isFinite(cap) ? localTime(cap) : "9999-12-31T23:59:59";
+  if (link?.expiresAt) date.value = localTime(Date.parse(link.expiresAt));
+  ttl.value = link ? (link.expiresAt ? "custom" : "permanent") : "2592000";
+  el("limit").textContent = link?.maxExpiresAt
+    ? (link.canExtend ? "Najpóźniej: " : "Możesz tylko skrócić ważność. Obecny limit: ") + exact(link.maxExpiresAt)
+    : link ? "" : "Ważność linku nie przedłuża dostępu do pliku źródłowego.";
+  customTime();
+  editor.showModal();
+  (link ? ttl : destination).focus();
+}
+function lifetime() {
+  if (ttl.value === "custom") {
+    const time = new Date(date.value);
+    if (!Number.isFinite(time.getTime()) || time.getTime() <= Date.now() ||
+        localTime(time.getTime()).slice(0, date.value.length) !== date.value) throw new RequestError(400);
+    return { expiresAt: time.toISOString() };
+  }
+  return ttl.value === "permanent" ? { permanent: true } : { ttlSeconds: Number(ttl.value) };
+}
+async function save(operation: "create" | "edit" | "revoke") {
+  if (saving || locked) return;
+  const modal = operation === "revoke" ? confirm : editor;
+  const error = modal.querySelector("[role=alert]")!;
+  error.textContent = "";
+  saving = true;
+  for (const node of modal.querySelectorAll("button")) node.disabled = true;
+  try {
+    let result: LinkInfo;
+    if (operation === "create") {
+      const slug = alias.value;
+      result = await request<LinkInfo>("/api/links", "POST", {
+        url: destination.value, ...(slug ? { alias: slug } : {}), ...lifetime(),
+      });
+    } else {
+      if (!editing) return;
+      result = operation === "edit" ?
+        await request<LinkInfo>(url(editing), "PATCH", { previousExpiresAt: editing.expiresAt, ...lifetime() }) :
+        await request<LinkInfo>(url(editing), "DELETE");
+    }
+    if (locked) return;
+    modal.close();
+    if (operation === "create") {
+      reset();
+      links = [];
+    }
+    await load(false, result.alias);
+    if (locked) return;
+    if (operation === "create" && mobile.matches && selected?.alias === result.alias) showDetails();
+    toast(operation === "create" ? "Utworzono link." : operation === "edit" ? "Zapisano ważność." : "Cofnięto dostęp.");
+  } catch (e) {
+    if (locked) return;
+    const status = e instanceof RequestError ? e.status : 0;
+    if (status === 409 && operation === "create") {
+      error.textContent = "Ten alias jest już zarezerwowany. Wybierz inny.";
+      alias.focus();
+    } else if (status === 409 || status === 410 || status === 404) {
+      modal.close();
+      await load();
+      toast("Stan linku się zmienił. Sprawdź aktualne szczegóły.");
+    } else if (status === 400) {
+      error.textContent = operation === "create" ? "Sprawdź adres HTTPS, alias i termin ważności." : "Wybierz prawidłowy termin w granicach ważności źródła.";
+    } else {
+      error.textContent = "Nie udało się potwierdzić zapisu. Sprawdź listę przed ponowną próbą.";
+    }
+  } finally {
+    saving = false;
+    for (const node of modal.querySelectorAll("button")) node.disabled = false;
+  }
+}
+
+initIcons();
+for (const button of filters) button.onclick = () => { setFilter(button.dataset.filter!); void load(false, ""); };
+sort.onchange = () => void load(false, "");
+search.oninput = () => {
+  conceal();
+  loadId++;
+  clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => void load(false, ""), 180);
+};
+more.onclick = () => void load(true);
+rows.onclick = e => {
+  const target = e.target as HTMLElement;
+  const item = target.closest<HTMLElement>(".row");
+  const link = links.find(link => link.alias === item?.dataset.alias);
+  if (!link) return;
+  select(link);
+  if (target.closest(".copy")) void copy(link);
+  else if (mobile.matches || e.detail === 0) showDetails();
+};
+el("copy").onclick = () => { if (selected) void copy(selected); };
+el("reveal").onclick = () => void reveal();
+el("download").onclick = () => { if (selected && isActive(selected)) download(selected); };
+el("create").onclick = () => openEditor();
+el("edit").onclick = () => { if (selected) openEditor(selected); };
+el("revoke").onclick = () => {
+  if (!selected) return;
+  conceal();
+  editing = selected;
+  el("removing").textContent = selected.shortUrl;
+  confirm.querySelector("[role=alert]")!.textContent = "";
+  confirm.showModal();
+};
+el("remove").onclick = () => void save("revoke");
+ttl.onchange = customTime;
+form.onsubmit = e => { e.preventDefault(); void save(editing ? "edit" : "create"); };
+el("help").onclick = () => { conceal(); keys.showModal(); };
+el("logout").onclick = () => lock();
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-close]")) {
+  button.onclick = () => button.closest("dialog")!.close();
+}
+for (const modal of [editor, confirm]) {
+  modal.oncancel = e => { if (saving) e.preventDefault(); };
+  modal.onclose = () => { form.reset(); editing = undefined; };
+}
+drawer.onclose = () => {
+  if (locked) return;
+  conceal();
+  document.querySelector(".split")!.append(detail);
+};
+mobile.onchange = () => { if (!locked) { conceal(); drawer.close(); } };
+document.addEventListener("visibilitychange", () => {
+  if (!locked && document.hidden) conceal();
+});
+window.addEventListener("pagehide", () => { if (!locked) { conceal(); form.reset(); } });
+window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+
+document.addEventListener("keydown", e => {
+  if (locked || editor.open || confirm.open || keys.open || e.isComposing || e.defaultPrevented) return;
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === "k") {
+    e.preventDefault();
+    drawer.close();
+    conceal();
+    search.focus();
+    search.select();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || !(e.target instanceof HTMLElement)) return;
+  if (e.target.closest("select,textarea,[contenteditable=true]")) return;
+  if (key === "escape" && e.target === search) {
+    e.preventDefault();
+    search.blur();
+    return;
+  }
+  if (drawer.open && key === "escape") return;
+  if (links.length && (key === "arrowup" || key === "arrowdown")) {
+    e.preventDefault();
+    const i = selected ? links.indexOf(selected) : 0;
+    select(links[(i + (key === "arrowdown" ? 1 : -1) + links.length) % links.length]);
+    if (!drawer.open) {
+      const current = rows.querySelector<HTMLElement>(".current .name")!;
+      if (e.target !== search) current.focus({ preventScroll: true });
+      current.scrollIntoView({ block: "nearest" });
+    }
+    return;
+  }
+  if (key === "enter" && !e.target.closest("button,a")) {
+    e.preventDefault();
+    showDetails();
+    return;
+  }
+  if (e.target.closest("input")) return;
+  if (key === "c" && selected) { e.preventDefault(); void copy(selected); }
+  if (key === "n") { e.preventDefault(); openEditor(); }
+  if (key === "?") { e.preventDefault(); conceal(); keys.showModal(); }
+});
+void load();
