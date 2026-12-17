@@ -68,8 +68,6 @@ header { border-bottom: 1px solid var(--line) }
 .wrap { width: min(1190px,91%); margin: auto }
 header .wrap { height: 78px }
 .brand { gap: 6px; font-size: 1.53rem; font-weight: 800; letter-spacing: -.04em }
-.brand span { display: flex; color: var(--accent); transform: rotate(-40deg) }
-.brand svg { width: 32px; height: 32px; stroke-width: 3 }
 .domain { margin-left: 17px; padding-left: 22px; border-left: 1px solid var(--line); font-size: .933rem; color: var(--muted) }
 .avatar { display: grid; place-items: center; width: 34px; height: 34px; background: var(--select); color: var(--accent); border-radius: 50% }
 .title { margin: 41px 0 32px }

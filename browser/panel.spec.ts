@@ -62,6 +62,10 @@ test("A09 A13 A14: the approved layout reflows and uses only local resources", a
   page.on("request", r => { if (new URL(r.url()).origin !== origin) external.push(r.resourceType()); });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/favicon.svg");
+  const mark = page.locator(".brand img");
+  await expect(mark).toHaveAttribute("src", "/favicon.svg");
+  await mark.evaluate((img: HTMLImageElement) => img.decode());
   await expect(page.getByRole("heading", { name: "My links" })).toBeVisible();
   await page.getByRole("combobox", { name: "Sort by" }).selectOption("alias");
   await selectRow(page, "annual-report");

@@ -14,6 +14,8 @@ const licenses = [
 ].join("\n\n");
 const files = {
   "/": ["text/html; charset=utf-8", await text("web/index.html")],
+  "/favicon.svg": ["image/svg+xml", await text("web/favicon.svg")],
+  "/favicon.ico": ["image/x-icon", await readFile("web/favicon.ico", "base64")],
   "/app.js": ["text/javascript; charset=utf-8", outputFiles[0].text],
   "/app.css": ["text/css; charset=utf-8", await text("web/app.css")],
   "/manrope.woff2": ["font/woff2", await font("latin")],

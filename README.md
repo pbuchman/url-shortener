@@ -1,4 +1,4 @@
-# URL Shortener
+# <img src="web/favicon.svg" width="34" height="34" alt=""> URL Shortener
 
 [![CI](https://github.com/pbuchman/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/pbuchman/url-shortener/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
