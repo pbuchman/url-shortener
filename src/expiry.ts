@@ -2,7 +2,7 @@ export class InvalidData extends Error {}
 
 const LAST_SECOND = 253402300799; // 9999-12-31T23:59:59Z
 
-function timestamp(value: unknown): number {
+export function timestamp(value: unknown): number {
   if (typeof value !== "string") throw new InvalidData();
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match) throw new InvalidData();
@@ -18,7 +18,7 @@ function timestamp(value: unknown): number {
   return Math.floor(absolute / 1000);
 }
 
-function sourceDeadline(url: URL, now: number): number | null {
+export function sourceDeadline(url: URL, now: number): number | null {
   const params = new Map<string, string>();
   for (const [name, value] of url.searchParams) {
     const key = name.toLowerCase();

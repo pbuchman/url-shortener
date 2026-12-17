@@ -7,14 +7,23 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "wrangler dev --config wrangler.example.jsonc",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "deploy:dry-run": "wrangler deploy --dry-run --config wrangler.example.jsonc"
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && wrangler dev --config wrangler.example.jsonc",
+    "dev:panel": "npm run build && node scripts/preview.mjs",
+    "typecheck": "npm run build && tsc -p tsconfig.json && tsc -p web && tsc -p browser",
+    "test": "npm run build && vitest run",
+    "test:browser": "npm run build && playwright test",
+    "deploy:dry-run": "npm run build && wrangler deploy --dry-run --config wrangler.example.jsonc"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.12.1",
     "@cloudflare/workers-types": "5.20261214.1",
+    "@fontsource-variable/manrope": "5.3.2",
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2",
+    "jsqr": "1.4.0",
+    "lucide": "1.94.0",
+    "qrcode-generator": "2.0.4",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
     "wrangler": "4.175.0"
