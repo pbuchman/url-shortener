@@ -13,7 +13,7 @@ Give a long URL a memorable name on your own domain. Choose when it stops workin
 
 ## From a long URL to a short-lived link
 
-Imagine sending a product announcement to a conference audience. Give it a name like `s.example.com/product-launch` and put its QR code on the last slide. If the event moves, change the deadline in the panel. The printed code stays the same.
+Imagine sending a product announcement to a conference audience. Give it a name like `s.example.com/product-launch` and put its QR code on the last slide. If the event moves, change the deadline in the panel **before the link expires**, subject to its [lifetime limits](docs/api.md#update-expiry). The printed code stays the same.
 
 | Choose a name and a lifetime | Adjust the deadline later |
 | --- | --- |
@@ -24,8 +24,8 @@ Imagine sending a product announcement to a conference audience. Give it a name 
 ### Manage links from your desk or phone
 
 - **Find a link** by alias or destination domain. Filter for links expiring in the next 24 hours.
-- **Copy or download** the short URL or its QR code. The panel hides the full destination until you ask to see it.
-- **Revoke a link** to stop future redirects. Nobody can reuse its name to send visitors somewhere else.
+- **Copy** the short URL or **download** its QR code. The panel hides the full destination until you ask to see it.
+- **Revoke a link** from its details when you need to stop sharing it.
 
 On a keyboard, press **⌘ K** or **Ctrl K** to search. Move with **↑** and **↓**, open details with **Enter**, copy with **C**, or create a link with **N**. Press **?** for the full list.
 
@@ -74,7 +74,9 @@ stateDiagram-v2
     end note
 ```
 
-Each name stays reserved. Expired and revoked links return **410 Gone**. The service checks the deadline on every visit, even before cleanup runs. Ordinary links default to 30 days. A signed Google Cloud Storage URL cannot outlive its signing window.
+Expiry stops redirects at the deadline. The service checks the deadline on every visit and clears the stored destination during hourly cleanup. Revocation stops redirects and clears the stored destination immediately. Expired and revoked links return **410 Gone**. Their aliases stay reserved, even if they were created by mistake. Keep the reservations when moving the service so old QR codes never point somewhere new. [See how revocation is tested](tests/links.test.ts#L68-L76).
+
+Ordinary links default to 30 days. A signed Google Cloud Storage URL cannot outlive its signing window.
 
 ### Privacy by design
 
