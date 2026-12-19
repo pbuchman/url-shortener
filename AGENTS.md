@@ -1,5 +1,8 @@
 # Working on URL Shortener
 
+Codex: On the first request of a new chat, use `set_thread_title` to set a concise Polish title.
+Format: `[URL Shortener] Kontekst • Temat` (max 65 characters). Preserve manually assigned titles.
+
 ## Start here
 
 1. Read [README](README.md) for user expectations, then the [code map](docs/README.md) and [architecture](docs/architecture.md). Check the current branch and working tree. Preserve unrelated edits.

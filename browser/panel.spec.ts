@@ -190,34 +190,55 @@ test("A05 A11: create, copy, decode downloaded SVG, reveal, hide, change expiry,
   await expect(button(page, "Show full URL")).toHaveCount(0);
 });
 
-test("A05 A12: delayed disclosure, no results, conflict refresh and session loss", async ({ page, request }) => {
+test("A05 A12: delayed disclosure cannot follow a new selection", async ({ page }) => {
   await page.goto("/");
   await selectRow(page, "api-docs");
-  let release!: () => void;
-  const blocked = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api-docs/reveal", async route => {
-    await blocked;
-    await route.fulfill({ json: { url: "https://example.net/private-stale" } });
+  // Hold the parsed response, not the network route. Changing selection
+  // aborts fetch, but an already read body can still reach the UI.
+  const gate = await page.evaluateHandle(() => {
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const state = { ready: false, release };
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const body = await json.call(this);
+      if (this.url.endsWith("/api-docs/reveal")) {
+        state.ready = true;
+        await blocked;
+      }
+      return body;
+    };
+    return state;
   });
-  const pending = page.waitForRequest("**/api-docs/reveal");
   await button(page, "Show full URL").click();
-  await pending;
+  await expect.poll(() => gate.evaluate(state => state.ready)).toBe(true);
   await selectRow(page, "brand-guidelines");
-  release();
+  await gate.evaluate(state => state.release());
   await expect(page.locator("#full")).toBeEmpty();
   await button(page, "Show full URL").click();
-  await expect(page.locator("#full")).toContainText("/private");
+  await expect(page.locator("#full")).toHaveText("https://design.example.org/private");
   await selectRow(page, "developer-guide");
   await expect(page.locator("#full")).toBeEmpty();
+});
+
+test("A05 A12: no results and conflict refresh after revocation", async ({ page, request }, testInfo) => {
+  const alias = "conflict-" + testInfo.repeatEachIndex;
+  await create(request, alias, "conflict.example.org");
+  await page.goto("/");
+  await selectRow(page, alias);
   await search(page).fill("no-such-record");
   await expect(page.getByText("No results", { exact: true })).toBeVisible();
   await search(page).fill("");
-  await selectRow(page, "developer-guide");
+  await selectRow(page, alias);
   await button(page, "Change expiry").click();
-  await request.delete(endpoint + "/developer-guide", { headers });
+  expect((await request.delete(endpoint + "/" + alias, { headers })).ok()).toBe(true);
   await page.getByLabel("Expiration").selectOption("3600");
   await button(page, "Save expiry").click();
   await expect(page.locator("#detail")).toContainText("Revoked");
+});
+
+test("A05 A12: session loss clears the open address and list", async ({ page }) => {
+  await page.goto("/");
   await selectRow(page, "brand-guidelines");
   await button(page, "Show full URL").click();
   await expect(page.locator("#full")).toContainText("/private");
