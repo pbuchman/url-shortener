@@ -104,6 +104,6 @@ Only active reservations can change. A finite link on the configured `SHARE_HOST
 | 405 | Use a supported method. |
 | 409 | Choose a different alias on creation. On update, reload the current record before editing again. |
 | 410 | The reservation is inactive. It cannot be reused. |
-| 503 or interrupted write | Inspect a known alias before retrying. An unanswered write may have succeeded. |
+| 503 or interrupted write | A write may have succeeded. Inspect a known alias before retrying; repeating a create with no known alias can reserve a second alias. If an inspect reports 503, the read failed. |
 
 Clients should handle empty error bodies. Treat revealed addresses and public `Location` headers as sensitive.
