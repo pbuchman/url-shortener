@@ -324,3 +324,55 @@ test("A04 A11: loading a second page keeps the edited alias selected", async ({ 
   await expect(page.locator("#selected")).toHaveText("paged-52");
   await expect(page.locator(".row")).toHaveCount(53);
 });
+
+const sampleLink = (alias: string, expiresAt: string | null = null) => ({
+  alias, shortUrl: "https://s.example.com/" + alias, status: "active",
+  createdAt: "2030-01-01T00:00:00Z", expiresAt, revokedAt: null,
+  targetHost: "docs.example.org", canExtend: true, maxExpiresAt: null,
+});
+
+for (const mode of ["pointer", "keyboard", "mobile"] as const) {
+  test(`a delayed page preserves a newer ${mode} selection`, async ({ page }) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/links?*", async route => {
+      if (new URL(route.request().url()).searchParams.get("offset") === "2") {
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ json: { links: [sampleLink("page-third")], nextOffset: null } });
+      } else {
+        await route.fulfill({ json: { links: [sampleLink("page-first"), sampleLink("page-second")], nextOffset: 2 } });
+      }
+    });
+    if (mode === "mobile") await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await selectRow(page, "page-first");
+    if (mode === "mobile") await button(page, "Close details").click();
+    await button(page, "Load more").click();
+    try {
+      await started.promise;
+      if (mode === "keyboard") {
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+      } else {
+        await selectRow(page, "page-second");
+      }
+      await expect(page.locator("#selected")).toHaveText("page-second");
+    } finally {
+      release.resolve();
+    }
+    await expect(page.locator(".row")).toHaveCount(3);
+    await expect(page.getByRole("heading", { name: "page-second", exact: true })).toBeVisible();
+    await expect(page.locator('.row .name[aria-current="true"]')).toHaveAttribute("aria-label", "Details for page-second");
+    await expect(page.locator("#full")).toBeEmpty();
+    if (mode === "keyboard") {
+      await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+    }
+    if (mode === "mobile") {
+      await expect(page.locator("#drawer")).toBeVisible();
+      await button(page, "Close details").click();
+      await expect(page.locator("#drawer")).not.toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+    }
+  });
+}
