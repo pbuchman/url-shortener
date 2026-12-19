@@ -23,8 +23,8 @@ export function revealButton(shown: boolean, pending = false) {
   button.setAttribute("aria-expanded", String(shown));
   button.replaceChildren(icon(shown || pending ? EyeOff : Eye), shown ? "Hide" : pending ? "Cancel" : "Show full URL");
 }
-function badge(link: LinkInfo) {
-  const host = link.targetHost ?? "";
+function badge(targetHost: string | null) {
+  const host = targetHost ?? "";
   const style = [
     [/map|geo/, MapPin, "blue"], [/docs?|notes?/, FileText, "orange"],
     [/figma|design/, Palette, "purple"], [/github|code/, CodeXml, "green"],
@@ -56,7 +56,20 @@ export function renderStatus(node: HTMLElement, link: LinkInfo) {
     : relative.format(Math.ceil(seconds / 86400), "day");
   node.title = exact(link.revokedAt ?? link.expiresAt);
 }
+export function renderRowStatus(item: HTMLElement, link: LinkInfo) {
+  renderStatus(item.querySelector<HTMLElement>(".state")!, link);
+  const copy = item.querySelector(".copy");
+  if (copy && !isActive(link)) {
+    const name = item.querySelector<HTMLButtonElement>(".name")!;
+    name.querySelector("small")!.textContent = "Destination unavailable";
+    name.querySelector(".badge")!.replaceWith(badge(null));
+    if (document.activeElement === copy) name.focus({ preventScroll: true });
+    copy.remove();
+  }
+}
 export function row(link: LinkInfo) {
+  const active = isActive(link);
+  const hostName = active ? link.targetHost : null;
   const item = document.createElement("div");
   item.className = "row";
   item.dataset.alias = link.alias;
@@ -69,13 +82,13 @@ export function row(link: LinkInfo) {
   alias.textContent = link.alias;
   alias.title = link.alias;
   const host = document.createElement("small");
-  host.textContent = link.targetHost ?? "Destination unavailable";
+  host.textContent = hostName ?? "Destination unavailable";
   label.append(alias, host);
-  name.append(badge(link), label);
+  name.append(badge(hostName), label);
   const state = document.createElement("span");
   renderStatus(state, link);
   item.append(name, state);
-  if (isActive(link)) {
+  if (active) {
     const copy = document.createElement("button");
     copy.className = "icon copy";
     copy.title = "Copy link";
@@ -126,7 +139,7 @@ export function details(link: LinkInfo | undefined) {
   el("detail").hidden = !link;
   if (!link) return;
   const active = isActive(link);
-  el("badge").replaceChildren(badge(link));
+  el("badge").replaceChildren(badge(active ? link.targetHost : null));
   el("selected").textContent = link.alias;
   renderStatus(el("state"), link);
   el("short").textContent = link.shortUrl.replace(/^https:\/\//, "");
