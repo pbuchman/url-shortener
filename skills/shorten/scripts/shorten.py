@@ -113,7 +113,8 @@ def exchange(context, host, method, path, body=None, headers=None):
     try:
         conn.request(method, path, body=body, headers=headers or {})
         response = conn.getresponse()
-        return response.status, response.read(8192), response.getheader("Location")
+        raw = response.read(8192) if response.status in (200, 201) else b""
+        return response.status, raw, response.getheader("Location")
     finally:
         conn.close()
 
@@ -155,6 +156,8 @@ def run(args):
     }
     try:
         code, raw, _ = exchange(context, host, method, path, body, headers)
+        if code == 503 and action != "inspect":
+            return 2, {"status": "uncertain", "httpStatus": code}
         if code != (201 if action == "create" else 200):
             return 1, {"status": "error", "httpStatus": code}
         result = metadata(raw, origin, args.alias)

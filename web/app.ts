@@ -1,5 +1,5 @@
 import type { LinkInfo, Page } from "../src/contract";
-import { details, download, el, exact, initIcons, isActive, renderStatus, revealButton, row } from "./view";
+import { details, download, el, exact, initIcons, isActive, renderRowStatus, renderStatus, revealButton, row } from "./view";
 
 const search = el<HTMLInputElement>("search");
 const sort = el<HTMLSelectElement>("sort");
@@ -27,10 +27,13 @@ let next: number | null = null;
 let locked = false;
 let saving = false;
 let loadId = 0;
+let selectionId = 0;
 let disclosureId = 0;
 let disclosure: AbortController | undefined;
 let watch = 0;
 let expiryTimer = 0;
+const expiryRetryMs = 30_000;
+const expiryChecks = new Map<string, { deadline: number; refreshAfter: number }>();
 let toastTimer = 0;
 let searchTimer = 0;
 
@@ -55,6 +58,7 @@ function lock() {
   locked = true;
   loadId++;
   clearTimeout(expiryTimer);
+  expiryChecks.clear();
   clearTimeout(searchTimer);
   conceal();
   form.reset();
@@ -112,7 +116,8 @@ function setFilter(value: string) {
   filter = value;
   for (const button of filters) button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
 }
-function select(link?: LinkInfo) {
+function select(link?: LinkInfo, fromUser = false) {
+  if (fromUser) selectionId++;
   conceal();
   selected = link;
   for (const item of rows.querySelectorAll<HTMLElement>(".row")) {
@@ -130,27 +135,67 @@ function showDetails() {
   }
   detail.focus();
 }
+const expiryOf = (link: LinkInfo) =>
+  link.status === "active" && link.expiresAt ? Date.parse(link.expiresAt) : Infinity;
+const canRefreshExpiry = () => !searchTimer && rows.getAttribute("aria-busy") !== "true";
+
 function scheduleExpiry() {
   clearTimeout(expiryTimer);
-  const due = Math.min(...links.filter(link => link.status === "active" && link.expiresAt)
-    .map(link => Date.parse(link.expiresAt!)));
-  if (!Number.isFinite(due)) return;
-  expiryTimer = window.setTimeout(() => {
-    if (locked) return;
-    if (Date.now() >= due) {
-      conceal();
-      void load();
-    } else {
-      for (const [i, node] of rows.querySelectorAll<HTMLElement>(".state").entries()) renderStatus(node, links[i]!);
-      if (selected) renderStatus(el("state"), selected);
-      scheduleExpiry();
+  if (locked) return;
+  const now = Date.now();
+  const canRefresh = canRefreshExpiry();
+  let due = Infinity;
+  for (const link of links) {
+    const deadline = expiryOf(link);
+    const check = expiryChecks.get(link.alias);
+    // A pending list read doesn't delay local hiding or a future deadline.
+    const wake = deadline <= now && check?.deadline === deadline
+      ? (canRefresh ? check.refreshAfter : Infinity) : deadline;
+    due = Math.min(due, wake);
+  }
+  if (Number.isFinite(due)) expiryTimer = window.setTimeout(verifyExpiry, Math.max(0, Math.min(60_000, due - now)));
+}
+function verifyExpiry() {
+  if (locked) return;
+  const now = Date.now();
+  const canRefresh = canRefreshExpiry();
+  let refresh = false;
+  links.forEach((link, index) => {
+    const deadline = expiryOf(link);
+    if (deadline > now) {
+      renderStatus(rows.children[index]!.querySelector<HTMLElement>(".state")!, link);
+      if (link === selected) renderStatus(el("state"), link);
+      return;
     }
-  }, Math.max(100, Math.min(60_000, due - Date.now())));
+    let check = expiryChecks.get(link.alias);
+    if (check?.deadline !== deadline) {
+      check = { deadline, refreshAfter: now };
+      expiryChecks.set(link.alias, check);
+      renderRowStatus(rows.children[index] as HTMLElement, link);
+      if (link === selected) {
+        conceal();
+        details(link);
+      }
+      if (!saving && editing?.alias === link.alias) {
+        if (editor.open) editor.close();
+        if (confirm.open) confirm.close();
+      }
+    }
+    if (canRefresh && check.refreshAfter <= now) {
+      check.refreshAfter = now + expiryRetryMs;
+      refresh = true;
+    }
+  });
+  if (refresh) void load();
+  scheduleExpiry();
 }
 async function load(append = false, focusAlias = selected?.alias) {
   if (locked) return;
   clearTimeout(searchTimer);
+  searchTimer = 0;
   const id = ++loadId;
+  const selectionAtStart = selectionId;
+  const preferred = () => selectionId === selectionAtStart ? focusAlias : selected?.alias;
   conceal();
   rows.setAttribute("aria-busy", "true");
   more.disabled = true;
@@ -165,30 +210,44 @@ async function load(append = false, focusAlias = selected?.alias) {
     let offset = page.nextOffset;
     // After an edit, reconcile the pages the owner has already loaded. A
     // refresh of only the first page would select a different alias.
-    while (!append && focusAlias && items.length < links.length && offset !== null) {
+    while (!append && preferred() && items.length < links.length && offset !== null) {
       params.set("offset", String(offset));
       const extra = await request<Page>("/api/links?" + params);
       if (id !== loadId) return;
       items.push(...extra.links);
       offset = extra.nextOffset;
     }
-    links = [...new Map(items.map(item => [item.alias, item])).values()];
+    const merged = [...new Map(items.map(item => [item.alias, item])).values()];
+    if (append) {
+      // Keep existing controls (and the drawer's focus return target) mounted.
+      merged.forEach((item, index) => {
+        if (index >= links.length) rows.append(row(item));
+        else if (links[index] !== item) rows.children[index]!.replaceWith(row(item));
+      });
+    } else {
+      rows.replaceChildren(...merged.map(row));
+    }
+    links = merged;
+    const deadlines = new Map(links.map(item => [item.alias, expiryOf(item)]));
+    for (const [alias, check] of expiryChecks) {
+      if (deadlines.get(alias) !== check.deadline) expiryChecks.delete(alias);
+    }
     next = offset;
-    rows.replaceChildren(...links.map(row));
     empty.hidden = true;
     if (!links.length) {
       if (q || filter !== "all") emptyState("No results", "Try a different search or filter.", "Clear filters", () => { reset(); void load(); });
       else emptyState("No links yet", "Create your first short link.", "Add link", () => openEditor());
     }
-    const match = links.find(item => item.alias === focusAlias);
+    const preferredAlias = preferred();
+    const match = links.find(item => item.alias === preferredAlias);
     if (drawer.open && !match) drawer.close();
     select(match ?? links[0]);
     more.hidden = next === null;
-    scheduleExpiry();
   } catch {
     if (id !== loadId || locked) return;
     if (!append) {
       links = [];
+      expiryChecks.clear();
       rows.replaceChildren();
       select();
       drawer.close();
@@ -199,6 +258,7 @@ async function load(append = false, focusAlias = selected?.alias) {
     if (id === loadId) {
       rows.setAttribute("aria-busy", "false");
       more.disabled = false;
+      scheduleExpiry();
     }
   }
 }
@@ -260,7 +320,7 @@ function customTime() {
   el("custom").hidden = !date.required;
 }
 function openEditor(link?: LinkInfo) {
-  if (locked || saving) return;
+  if (locked || saving || (link && !isActive(link))) return;
   conceal();
   editing = link;
   form.reset();
@@ -299,6 +359,10 @@ function lifetime() {
 async function save(operation: "create" | "edit" | "revoke") {
   if (saving || locked) return;
   const modal = operation === "revoke" ? confirm : editor;
+  if (operation !== "create" && (!editing || !isActive(editing))) {
+    modal.close();
+    return;
+  }
   const error = modal.querySelector("[role=alert]")!;
   error.textContent = "";
   saving = true;
@@ -343,6 +407,7 @@ async function save(operation: "create" | "edit" | "revoke") {
     }
   } finally {
     saving = false;
+    if (modal.open && editing && !isActive(editing)) modal.close();
     for (const node of modal.querySelectorAll("button")) node.disabled = false;
   }
 }
@@ -362,7 +427,7 @@ rows.onclick = e => {
   const item = target.closest<HTMLElement>(".row");
   const link = links.find(link => link.alias === item?.dataset.alias);
   if (!link) return;
-  select(link);
+  select(link, true);
   if (target.closest(".copy")) void copy(link);
   else if (mobile.matches || e.detail === 0) showDetails();
 };
@@ -372,7 +437,7 @@ el("download").onclick = () => { if (selected && isActive(selected)) download(se
 el("create").onclick = () => openEditor();
 el("edit").onclick = () => { if (selected) openEditor(selected); };
 el("revoke").onclick = () => {
-  if (!selected) return;
+  if (!selected || !isActive(selected)) return;
   conceal();
   editing = selected;
   el("removing").textContent = selected.shortUrl;
@@ -425,7 +490,7 @@ document.addEventListener("keydown", e => {
   if (links.length && (key === "arrowup" || key === "arrowdown")) {
     e.preventDefault();
     const i = selected ? links.indexOf(selected) : 0;
-    select(links[(i + (key === "arrowdown" ? 1 : -1) + links.length) % links.length]);
+    select(links[(i + (key === "arrowdown" ? 1 : -1) + links.length) % links.length], true);
     if (!drawer.open) {
       const current = rows.querySelector<HTMLElement>(".current .name")!;
       if (e.target !== search) current.focus({ preventScroll: true });

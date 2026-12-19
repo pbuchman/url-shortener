@@ -324,3 +324,180 @@ test("A04 A11: loading a second page keeps the edited alias selected", async ({ 
   await expect(page.locator("#selected")).toHaveText("paged-52");
   await expect(page.locator(".row")).toHaveCount(53);
 });
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+};
+const sampleLink = (alias: string, expiresAt: string | null = null) => ({
+  alias, shortUrl: "https://s.example.com/" + alias, status: "active",
+  createdAt: "2030-01-01T00:00:00Z", expiresAt, revokedAt: null,
+  targetHost: "docs.example.org", canExtend: true, maxExpiresAt: null,
+});
+
+for (const mode of ["pointer", "keyboard", "mobile"] as const) {
+  test(`a delayed page preserves a newer ${mode} selection`, async ({ page }) => {
+    const started = deferred();
+    const release = deferred();
+    await page.route("**/api/links?*", async route => {
+      if (new URL(route.request().url()).searchParams.get("offset") === "2") {
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ json: { links: [sampleLink("page-third")], nextOffset: null } });
+      } else {
+        await route.fulfill({ json: { links: [sampleLink("page-first"), sampleLink("page-second")], nextOffset: 2 } });
+      }
+    });
+    if (mode === "mobile") await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await selectRow(page, "page-first");
+    if (mode === "mobile") await button(page, "Close details").click();
+    await button(page, "Load more").click();
+    try {
+      await started.promise;
+      if (mode === "keyboard") {
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+      } else {
+        await selectRow(page, "page-second");
+      }
+      await expect(page.locator("#selected")).toHaveText("page-second");
+    } finally {
+      release.resolve();
+    }
+    await expect(page.locator(".row")).toHaveCount(3);
+    await expect(page.getByRole("heading", { name: "page-second", exact: true })).toBeVisible();
+    await expect(page.locator('.row .name[aria-current="true"]')).toHaveAttribute("aria-label", "Details for page-second");
+    await expect(page.locator("#full")).toBeEmpty();
+    if (mode === "keyboard") {
+      await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+    }
+    if (mode === "mobile") {
+      await expect(page.locator("#drawer")).toBeVisible();
+      await button(page, "Close details").click();
+      await expect(page.locator("#drawer")).not.toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for page-second" })).toBeFocused();
+    }
+  });
+}
+
+const clockStart = Date.parse("2030-01-02T00:00:00Z");
+const at = (ms: number) => new Date(clockStart + ms).toISOString();
+const browserClock = async (page: Page) => {
+  await page.clock.install({ time: clockStart });
+  await page.clock.pauseAt(clockStart + 100);
+};
+const idleList = (page: Page) => expect(page.locator("#rows")).toHaveAttribute("aria-busy", "false");
+const copyFor = (page: Page, alias: string) => button(page, "Copy link: " + alias);
+const deadlineRow = (page: Page, alias: string) => page.locator(`.row[data-alias="${alias}"]`);
+
+test("local expiry removes active details and row actions before a held list response", async ({ page }) => {
+  const started = deferred();
+  const release = deferred();
+  const urls = ["cutoff-first", "cutoff-second"];
+  const mocked = [sampleLink(urls[0]!, at(2000)), sampleLink(urls[1]!, at(5000))];
+  const mutations: string[] = [];
+  let reads = 0;
+  await browserClock(page);
+  page.on("request", r => {
+    if (r.method() !== "GET" && !r.url().endsWith("/reveal")) mutations.push(r.method());
+  });
+  await page.route("**/api/links?*", async route => {
+    if (++reads === 2) {
+      started.resolve();
+      await release.promise;
+    }
+    await route.fulfill({ json: { links: mocked, nextOffset: null } });
+  });
+  await page.route("**/cutoff-first/reveal", route => route.fulfill({ json: { url: "https://docs.example.org/cutoff" } }));
+  await page.goto("/");
+  await selectRow(page, "cutoff-first");
+  await expect(page.locator("#qr svg")).toHaveCount(1);
+  await expect(copyFor(page, "cutoff-first")).toBeVisible();
+  await button(page, "Show full URL").click();
+  await expect(page.locator("#full")).toHaveText("https://docs.example.org/cutoff");
+  await expect(copyFor(page, "cutoff-second")).toBeVisible();
+
+  try {
+    await page.clock.runFor(2000);
+    await started.promise;
+    await expect(page.locator("#rows")).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator("#full")).toBeEmpty();
+    await expect(page.locator("#disclosure")).toBeHidden();
+    await expect(page.locator("#qr svg")).toHaveCount(0);
+    await expect(page.locator("#detail #state")).toHaveText("Expired");
+    await expect(page.locator("#host")).toHaveText("Unavailable");
+    for (const name of ["Copy link", "Show full URL", "Download QR code", "Change expiry", "Revoke link"]) {
+      await expect(button(page, name)).toHaveCount(0);
+    }
+    await expect(copyFor(page, "cutoff-first")).toHaveCount(0);
+    await expect(deadlineRow(page, "cutoff-first")).not.toContainText("docs.example.org");
+    await page.clock.runFor(3000);
+    await expect(copyFor(page, "cutoff-second")).toHaveCount(0);
+    await expect(deadlineRow(page, "cutoff-second").locator(".state")).toHaveText("Expired");
+    expect(reads).toBe(2);
+    expect(mutations).toEqual([]);
+  } finally {
+    release.resolve();
+  }
+  await idleList(page);
+  await expect(page.locator("#qr svg")).toHaveCount(0);
+  await expect(page.locator("#full")).toBeEmpty();
+});
+
+test("local expiry verifies an unchanged server deadline at most once in five seconds", async ({ page }) => {
+  const active = sampleLink("clock-skew", at(2000));
+  let reads = 0;
+  await browserClock(page);
+  await page.route("**/api/links?*", route => {
+    const link = ++reads >= 3 ? { ...active, status: "expired", targetHost: null } : active;
+    return route.fulfill({ json: { links: [link], nextOffset: null } });
+  });
+  await page.goto("/");
+  await selectRow(page, "clock-skew");
+  await page.clock.runFor(2000);
+  await expect.poll(() => reads).toBe(2);
+  await idleList(page);
+  // Advance in two intervals so an unwanted read has time to reach the route.
+  for (const ms of [100, 4900]) {
+    await page.clock.runFor(ms);
+    await idleList(page);
+    expect(reads).toBe(2);
+  }
+  await expect(page.locator("#qr svg")).toHaveCount(0);
+  await expect(page.locator("#full")).toBeEmpty();
+  await expect(copyFor(page, "clock-skew")).toHaveCount(0);
+  await page.clock.runFor(25_000);
+  await expect.poll(() => reads).toBe(3);
+  await idleList(page);
+  await page.clock.runFor(60_000);
+  expect(reads).toBe(3);
+});
+
+test("local expiry follows earlier and later deadlines from a newer list", async ({ page }) => {
+  const old = [sampleLink("moves-later", at(2000)), sampleLink("moves-earlier", at(20_000))];
+  const revised = [sampleLink("moves-later", at(8000)), sampleLink("moves-earlier", at(3000))];
+  let reads = 0;
+  await browserClock(page);
+  await page.route("**/api/links?*", route => route.fulfill({
+    json: { links: ++reads === 1 ? old : revised, nextOffset: null },
+  }));
+  await page.goto("/");
+  await selectRow(page, "moves-later");
+  await page.getByRole("combobox", { name: "Sort by" }).selectOption("alias");
+  await expect.poll(() => reads).toBe(2);
+  await idleList(page);
+  await page.clock.runFor(2000);
+  await expect(copyFor(page, "moves-later")).toBeVisible();
+  expect(reads).toBe(2);
+  await page.clock.runFor(1000);
+  await expect.poll(() => reads).toBe(3);
+  await idleList(page);
+  await expect(copyFor(page, "moves-earlier")).toHaveCount(0);
+  await expect(copyFor(page, "moves-later")).toBeVisible();
+  await page.clock.runFor(5000);
+  await expect.poll(() => reads).toBe(4);
+  await idleList(page);
+  await expect(copyFor(page, "moves-later")).toHaveCount(0);
+});

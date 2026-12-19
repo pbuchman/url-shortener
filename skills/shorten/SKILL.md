@@ -34,7 +34,9 @@ python3 -I -B scripts/shorten.py revoke -- portfolio
 
 Exit 0 returns metadata only. For creation this includes a verified unauthenticated HEAD 302 with the exact original Location; give the user `shortUrl` and the actual UTC expiry (null means permanent). Inspect reports `active`, `expired` or `revoked`. Revocation is idempotent.
 
-Exit 1 means `error` (see `httpStatus` if present). Exit 2 means `uncertain` after a write without reliable confirmation or `unverified` when the public redirect was not confirmed. Inspect a known alias before another action. Never claim success on an unverified result, blindly retry a write, or republish a document. Return the original verified public share and actual shortener state if shortening failed.
+Exit 1 means `error` (see `httpStatus` if present), including a 503 from inspect or a 409 conflict. Exit 2 means `uncertain` after a write without reliable confirmation, including a 503 from create or revoke. A confirmed creation whose public redirect could not be verified instead returns `unverified` and the created alias.
+
+Inspect a known alias before another action. If creation requested a random alias and the write is uncertain, the alias may be unknown; repeating create could reserve a second alias. The CLI does not retry the write. Never claim success on an unverified result, blindly retry a write, or republish a document. Return the original verified public share and actual shortener state if shortening failed.
 
 ## Device setup
 

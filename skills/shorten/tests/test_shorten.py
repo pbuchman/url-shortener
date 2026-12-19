@@ -201,6 +201,21 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual(data["httpStatus"], status)
         self.assertEqual(len(self.requests), 7)
 
+    def test_503_writes_are_uncertain_but_reads_and_conflicts_are_errors(self):
+        for args, stdin, method, path, status, expected_code, expected_status in [
+            (("create", "--alias", "report"), TARGET, "POST", "/api/links", 503, 2, "uncertain"),
+            (("create",), TARGET, "POST", "/api/links", 503, 2, "uncertain"),
+            (("revoke", "report"), "", "DELETE", "/api/links/report", 503, 2, "uncertain"),
+            (("inspect", "report"), "", "GET", "/api/links/report", 503, 1, "error"),
+            (("create", "--alias", "report"), TARGET, "POST", "/api/links", 409, 1, "error"),
+        ]:
+            with self.subTest(args=args, status=status):
+                self.requests.clear()
+                self.replies = [Response(status, {"message": "internal-token"}, location=TARGET)]
+                result = self.invoke(*args, stdin=stdin)
+                self.assertEqual([(r[0], r[1]) for r in self.requests], [(method, path)])
+                self.assertEqual(result, (expected_code, {"status": expected_status, "httpStatus": status}))
+
     def test_lost_reply_is_uncertain_not_retried(self):
         self.replies = [TimeoutError("internal-token")]
         code, result = self.invoke("create", stdin=TARGET)
